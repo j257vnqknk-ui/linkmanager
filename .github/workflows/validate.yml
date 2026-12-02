@@ -1,0 +1,20 @@
+name: validate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y groovy
+          pip install jsonschema
+      - name: Run checks
+        run: tools/validate.sh
+      - name: Build Bicep
+        run: az bicep build --file azure/infra/main.bicep --stdout > /dev/null

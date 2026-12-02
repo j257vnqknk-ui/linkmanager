@@ -1,0 +1,11 @@
+SourceAgency,SourceIdentifier,SourceValue,TargetAgency,TargetIdentifier,TargetValue,Comment
+Ivalua,VendorGroup,TRADE,ECC,VendorGroup,KRED,Ivalua supplier category -> ECC account group (KTOKK); account group needs EXTERNAL number range
+Ivalua,ReconAccount,TRADE,ECC,ReconAccount,160000,Ivalua supplier category -> ECC reconciliation account (AKONT)
+Ivalua,PaymentTerms,NET30,ECC,PaymentTerms,ZB30,ZTERM
+Ivalua,PaymentTerms,NET60,ECC,PaymentTerms,ZB60,ZTERM
+Ivalua,PaymentMethod,BANK_TRANSFER,ECC,PaymentMethod,T,ZWELS
+Ivalua,Language,NL,ECC,Language,N,Country (ISO-2) -> SAP 1-char language key (SPRAS)
+Ivalua,VendorGroup,TRADE,D365FO,VendorGroup,10,VendorGroupId
+Ivalua,PaymentTerms,NET30,D365FO,PaymentTerms,Net30,DefaultPaymentTermsName
+Ivalua,Country,NL,D365FO,Country,NLD,ISO-2 -> D365 country/region id
+Ivalua,TaxGroup,DOMESTIC,D365FO,TaxGroup,DOM,SalesTaxGroupCode (optional)

@@ -1,0 +1,93 @@
+{
+  "specversion": "1.0",
+  "id": "SUP0001234-v7",
+  "type": "com.supplier.changed.v1",
+  "source": "/ivalua/suppliers",
+  "subject": "SUP0001234",
+  "time": "2026-12-02T09:15:00Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "supplierId": "SUP0001234",
+    "version": 7,
+    "changeType": "Updated",
+    "status": "Active",
+    "partyType": "Organization",
+    "containsPersonalData": false,
+    "name": "Acme Precision Components International B.V.",
+    "searchName": "ACME PRECISION COMPO",
+    "taxIds": [
+      {
+        "type": "VAT",
+        "country": "NL",
+        "value": "NL123456789B01"
+      }
+    ],
+    "addresses": [
+      {
+        "purpose": "Main",
+        "street": "Keizersgracht 100",
+        "city": "Amsterdam",
+        "postalCode": "1015 AA",
+        "region": "NH",
+        "country": "NL"
+      }
+    ],
+    "contact": {
+      "email": "ap@acme.example",
+      "phone": "+31 20 123 4567"
+    },
+    "bankAccounts": [
+      {
+        "bankAccountId": "MAIN",
+        "iban": "NL91ABNA0417164300",
+        "swift": "ABNANL2A",
+        "accountNumber": "0417164300",
+        "bankKey": "ABNA",
+        "bankName": "ABN AMRO",
+        "accountHolder": "Acme Precision Components B.V.",
+        "country": "NL",
+        "currency": "EUR",
+        "isPrimary": true,
+        "approvedBy": [
+          "j.doe",
+          "a.smith"
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "system": "ECC",
+        "companyCode": "1000",
+        "purchasingOrg": "1000",
+        "accountGroup": "KRED",
+        "reconciliationAccount": "160000",
+        "paymentTerms": "ZB30",
+        "paymentMethods": "T",
+        "orderCurrency": "EUR",
+        "language": "N",
+        "erpVendorId": "SUP0001234"
+      },
+      {
+        "system": "ECC",
+        "companyCode": "2000",
+        "purchasingOrg": "1000",
+        "accountGroup": "KRED",
+        "reconciliationAccount": "160000",
+        "paymentTerms": "ZB60",
+        "paymentMethods": "T",
+        "orderCurrency": "EUR",
+        "language": "N",
+        "erpVendorId": "SUP0001234"
+      },
+      {
+        "system": "D365FO",
+        "legalEntity": "NL01",
+        "vendorGroup": "10",
+        "paymentTerms": "Net30",
+        "currency": "EUR",
+        "countryRegionId": "NLD",
+        "erpVendorId": "V-000871"
+      }
+    ]
+  }
+}

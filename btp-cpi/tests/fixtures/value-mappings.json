@@ -1,0 +1,11 @@
+{
+  "VendorGroup|ECC|TRADE": "KRED",
+  "ReconAccount|ECC|TRADE": "160000",
+  "PaymentTerms|ECC|NET30": "ZB30",
+  "PaymentTerms|ECC|NET60": "ZB60",
+  "PaymentMethod|ECC|BANK_TRANSFER": "T",
+  "Language|ECC|NL": "N",
+  "VendorGroup|D365FO|TRADE": "10",
+  "PaymentTerms|D365FO|NET30": "Net30",
+  "Country|D365FO|NL": "NLD"
+}

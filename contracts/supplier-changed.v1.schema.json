@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:supplier-integration:supplier-changed:v1",
+  "title": "SupplierChanged v1",
+  "description": "Canonical event published by SAP Integration Suite (CPI) when a supplier is approved, created or changed in Ivalua (golden source). CloudEvents 1.0 structured-mode envelope. Value mapping per target ERP is already applied by CPI: subscribers must NOT re-map codes.",
+  "type": "object",
+  "required": ["specversion", "id", "type", "source", "subject", "time", "datacontenttype", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "specversion": { "const": "1.0" },
+    "id": { "type": "string", "minLength": 1, "description": "Unique event id. Equals '<supplierId>-v<version>' so the broker can de-duplicate." },
+    "type": { "const": "com.supplier.changed.v1" },
+    "source": { "const": "/ivalua/suppliers" },
+    "subject": { "type": "string", "description": "Ivalua supplier id (same as data.supplierId)." },
+    "time": { "type": "string", "format": "date-time" },
+    "datacontenttype": { "const": "application/json" },
+    "data": { "$ref": "#/$defs/supplier" }
+  },
+  "$defs": {
+    "supplier": {
+      "type": "object",
+      "required": ["supplierId", "version", "changeType", "status", "partyType", "name", "addresses", "targets"],
+      "additionalProperties": false,
+      "properties": {
+        "supplierId": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Ivalua supplier code. Golden key across all systems." },
+        "version": { "type": "integer", "minimum": 1, "description": "Monotonic per supplier. Idempotency key = supplierId + version; subscribers ignore versions <= last processed." },
+        "changeType": { "enum": ["Created", "Updated", "Blocked", "Unblocked"] },
+        "status": { "enum": ["Active", "Blocked"] },
+        "partyType": { "enum": ["Organization", "Person"] },
+        "containsPersonalData": { "type": "boolean", "default": false, "description": "True for sole proprietors / natural persons (GDPR scope). Subscribers must mask payloads in logs." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "searchName": { "type": "string", "maxLength": 20 },
+        "person": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "firstName": { "type": "string" },
+            "lastName": { "type": "string" }
+          }
+        },
+        "taxIds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "enum": ["VAT", "TIN", "OTHER"] },
+              "country": { "$ref": "#/$defs/iso2" },
+              "value": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "addresses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["purpose", "country"],
+            "additionalProperties": false,
+            "properties": {
+              "purpose": { "enum": ["Main", "Remit", "Order"] },
+              "street": { "type": "string" },
+              "city": { "type": "string" },
+              "postalCode": { "type": "string" },
+              "region": { "type": "string" },
+              "country": { "$ref": "#/$defs/iso2" }
+            }
+          }
+        },
+        "contact": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "email": { "type": "string" },
+            "phone": { "type": "string" }
+          }
+        },
+        "bankAccounts": {
+          "type": "array",
+          "description": "Only bank accounts that passed Ivalua validation AND four-eyes approval are published.",
+          "items": {
+            "type": "object",
+            "required": ["bankAccountId", "country"],
+            "additionalProperties": false,
+            "properties": {
+              "bankAccountId": { "type": "string", "minLength": 1, "maxLength": 10 },
+              "iban": { "type": "string", "pattern": "^[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}$" },
+              "swift": { "type": "string", "pattern": "^[A-Z0-9]{8}([A-Z0-9]{3})?$" },
+              "accountNumber": { "type": "string" },
+              "bankKey": { "type": "string", "description": "National bank key/routing number (ECC BANKL)." },
+              "bankName": { "type": "string" },
+              "accountHolder": { "type": "string" },
+              "country": { "$ref": "#/$defs/iso2" },
+              "currency": { "$ref": "#/$defs/iso4217" },
+              "isPrimary": { "type": "boolean" },
+              "approvedBy": { "type": "array", "items": { "type": "string" }, "minItems": 2, "description": "Four-eyes: at least two distinct approvers." }
+            }
+          }
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "description": "One entry per ERP org scope. Codes are already value-mapped by CPI for that target.",
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/eccTarget" },
+              { "$ref": "#/$defs/d365foTarget" }
+            ]
+          }
+        }
+      }
+    },
+    "eccTarget": {
+      "type": "object",
+      "required": ["system", "companyCode", "purchasingOrg", "accountGroup", "reconciliationAccount"],
+      "additionalProperties": false,
+      "properties": {
+        "system": { "const": "ECC" },
+        "companyCode": { "type": "string", "maxLength": 4 },
+        "purchasingOrg": { "type": "string", "maxLength": 4 },
+        "accountGroup": { "type": "string", "maxLength": 4 },
+        "reconciliationAccount": { "type": "string", "maxLength": 10 },
+        "paymentTerms": { "type": "string", "maxLength": 4 },
+        "paymentMethods": { "type": "string", "maxLength": 10 },
+        "orderCurrency": { "$ref": "#/$defs/iso4217" },
+        "language": { "type": "string", "maxLength": 1, "description": "SAP 1-char language key (SPRAS)." },
+        "taxCode": { "type": "string" },
+        "erpVendorId": { "type": ["string", "null"], "maxLength": 10, "description": "LIFNR from the cross-reference, null if not created yet." }
+      }
+    },
+    "d365foTarget": {
+      "type": "object",
+      "required": ["system", "legalEntity", "vendorGroup", "currency", "countryRegionId"],
+      "additionalProperties": false,
+      "properties": {
+        "system": { "const": "D365FO" },
+        "legalEntity": { "type": "string", "maxLength": 4, "description": "dataAreaId" },
+        "vendorGroup": { "type": "string" },
+        "paymentTerms": { "type": "string" },
+        "currency": { "$ref": "#/$defs/iso4217" },
+        "countryRegionId": { "type": "string", "maxLength": 3, "description": "D365 country/region id (usually ISO-3)." },
+        "taxGroup": { "type": "string" },
+        "erpVendorId": { "type": ["string", "null"], "maxLength": 20, "description": "VendorAccountNumber from the cross-reference, null if not created yet." }
+      }
+    },
+    "iso2": { "type": "string", "pattern": "^[A-Z]{2}$" },
+    "iso4217": { "type": "string", "pattern": "^[A-Z]{3}$" }
+  }
+}

@@ -1,0 +1,812 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "triggers": {
+      "When_SupplierChanged_received": {
+        "type": "ServiceProvider",
+        "description": "Peek-lock: the message is only completed after every D365 legal entity has been processed.",
+        "inputs": {
+          "parameters": {
+            "topicName": "@parameters('SupplierChangedTopic')",
+            "subscriptionName": "@parameters('D365Subscription')"
+          },
+          "serviceProviderConfiguration": {
+            "connectionName": "serviceBus",
+            "operationId": "peekLockTopicMessagesV2",
+            "serviceProviderId": "/serviceProviders/serviceBus"
+          }
+        },
+        "splitOn": "@triggerOutputs()?['body']",
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "outputs"
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "Event": {
+        "type": "Compose",
+        "description": "Canonical SupplierChanged v1 event (bank data inside: outputs are secured).",
+        "inputs": "@json(string(triggerBody()?['contentData']))",
+        "runAfter": {},
+        "runtimeConfiguration": {
+          "secureData": {
+            "properties": [
+              "inputs",
+              "outputs"
+            ]
+          }
+        }
+      },
+      "Init_FailedTargets": {
+        "type": "InitializeVariable",
+        "inputs": {
+          "variables": [
+            {
+              "name": "FailedTargets",
+              "type": "array",
+              "value": []
+            }
+          ]
+        },
+        "runAfter": {
+          "Event": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Init_VendorId": {
+        "type": "InitializeVariable",
+        "inputs": {
+          "variables": [
+            {
+              "name": "VendorId",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "runAfter": {
+          "Init_FailedTargets": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Is_supported_event": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "equals": [
+                "@outputs('Event')?['type']",
+                "com.supplier.changed.v1"
+              ]
+            },
+            {
+              "not": {
+                "equals": [
+                  "@outputs('Event')?['data']?['supplierId']",
+                  "@null"
+                ]
+              }
+            },
+            {
+              "greater": [
+                "@int(coalesce(outputs('Event')?['data']?['version'], 0))",
+                0
+              ]
+            }
+          ]
+        },
+        "runAfter": {
+          "Init_VendorId": [
+            "Succeeded"
+          ]
+        },
+        "actions": {
+          "D365_targets": {
+            "type": "Query",
+            "inputs": {
+              "from": "@outputs('Event')?['data']?['targets']",
+              "where": "@equals(item()?['system'], 'D365FO')"
+            },
+            "runAfter": {}
+          },
+          "VAT_ids": {
+            "type": "Query",
+            "inputs": {
+              "from": "@coalesce(outputs('Event')?['data']?['taxIds'], json('[]'))",
+              "where": "@equals(item()?['type'], 'VAT')"
+            },
+            "runAfter": {
+              "D365_targets": [
+                "Succeeded"
+              ]
+            }
+          },
+          "For_each_legal_entity": {
+            "type": "Foreach",
+            "foreach": "@body('D365_targets')",
+            "runtimeConfiguration": {
+              "concurrency": {
+                "repetitions": 1
+              }
+            },
+            "runAfter": {
+              "VAT_ids": [
+                "Succeeded"
+              ]
+            },
+            "actions": {
+              "Process_legal_entity": {
+                "type": "Scope",
+                "runAfter": {},
+                "actions": {
+                  "Get_xref": {
+                    "type": "Http",
+                    "description": "Idempotency + cross-reference row: PartitionKey = Ivalua supplierId, RowKey = D365FO|<legal entity>.",
+                    "inputs": {
+                      "method": "GET",
+                      "uri": "@{parameters('XrefTableEndpoint')}/@{parameters('XrefTable')}()?$filter=@{encodeUriComponent(concat('PartitionKey eq ''', replace(outputs('Event')?['data']?['supplierId'], '''', ''''''), ''' and RowKey eq ''D365FO|', items('For_each_legal_entity')?['legalEntity'], ''''))}",
+                      "headers": {
+                        "Accept": "application/json;odata=nometadata",
+                        "x-ms-version": "2020-12-06"
+                      },
+                      "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "audience": "https://storage.azure.com/"
+                      }
+                    },
+                    "runAfter": {}
+                  },
+                  "Xref": {
+                    "type": "Compose",
+                    "inputs": "@first(body('Get_xref')?['value'])",
+                    "runAfter": {
+                      "Get_xref": [
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "Is_new_version": {
+                    "type": "If",
+                    "description": "Skip versions that were already applied (duplicates, replays, out-of-order delivery).",
+                    "expression": {
+                      "or": [
+                        {
+                          "equals": [
+                            "@outputs('Xref')",
+                            "@null"
+                          ]
+                        },
+                        {
+                          "greater": [
+                            "@int(outputs('Event')?['data']?['version'])",
+                            "@int(coalesce(outputs('Xref')?['LastVersion'], 0))"
+                          ]
+                        }
+                      ]
+                    },
+                    "runAfter": {
+                      "Xref": [
+                        "Succeeded"
+                      ]
+                    },
+                    "actions": {
+                      "Set_VendorId": {
+                        "type": "SetVariable",
+                        "inputs": {
+                          "name": "VendorId",
+                          "value": "@{coalesce(items('For_each_legal_entity')?['erpVendorId'], outputs('Xref')?['ErpVendorId'], '')}"
+                        },
+                        "runAfter": {}
+                      },
+                      "Vendor_fields": {
+                        "type": "Compose",
+                        "description": "Ivalua-owned (global) fields only. Legal-entity specific fields stay owned by D365.",
+                        "inputs": {
+                          "VendorSearchName": "@{coalesce(outputs('Event')?['data']?['searchName'], '')}",
+                          "VendorGroupId": "@{items('For_each_legal_entity')?['vendorGroup']}",
+                          "CurrencyCode": "@{items('For_each_legal_entity')?['currency']}",
+                          "DefaultPaymentTermsName": "@{coalesce(items('For_each_legal_entity')?['paymentTerms'], '')}",
+                          "SalesTaxGroupCode": "@{coalesce(items('For_each_legal_entity')?['taxGroup'], '')}",
+                          "AddressCountryRegionId": "@{items('For_each_legal_entity')?['countryRegionId']}",
+                          "AddressStreet": "@{coalesce(first(outputs('Event')?['data']?['addresses'])?['street'], '')}",
+                          "AddressCity": "@{coalesce(first(outputs('Event')?['data']?['addresses'])?['city'], '')}",
+                          "AddressZipCode": "@{coalesce(first(outputs('Event')?['data']?['addresses'])?['postalCode'], '')}",
+                          "PrimaryEmailAddress": "@{coalesce(outputs('Event')?['data']?['contact']?['email'], '')}",
+                          "PrimaryPhoneNumber": "@{coalesce(outputs('Event')?['data']?['contact']?['phone'], '')}",
+                          "TaxExemptNumber": "@{coalesce(first(body('VAT_ids'))?['value'], '')}",
+                          "OnHoldStatus": "@{if(equals(outputs('Event')?['data']?['status'], 'Blocked'), 'All', 'No')}"
+                        },
+                        "runAfter": {
+                          "Set_VendorId": [
+                            "Succeeded"
+                          ]
+                        },
+                        "runtimeConfiguration": {
+                          "secureData": {
+                            "properties": [
+                              "inputs",
+                              "outputs"
+                            ]
+                          }
+                        }
+                      },
+                      "Vendor_payload": {
+                        "type": "Compose",
+                        "description": "Adds the name fields for the party type (organization vs. sole proprietor).",
+                        "inputs": "@if(equals(outputs('Event')?['data']?['partyType'], 'Person'), setProperty(setProperty(outputs('Vendor_fields'), 'PersonFirstName', coalesce(outputs('Event')?['data']?['person']?['firstName'], '')), 'PersonLastName', coalesce(outputs('Event')?['data']?['person']?['lastName'], outputs('Event')?['data']?['name'])), setProperty(outputs('Vendor_fields'), 'VendorOrganizationName', outputs('Event')?['data']?['name']))",
+                        "runAfter": {
+                          "Vendor_fields": [
+                            "Succeeded"
+                          ]
+                        },
+                        "runtimeConfiguration": {
+                          "secureData": {
+                            "properties": [
+                              "inputs",
+                              "outputs"
+                            ]
+                          }
+                        }
+                      },
+                      "Vendor_exists": {
+                        "type": "If",
+                        "expression": {
+                          "and": [
+                            {
+                              "not": {
+                                "equals": [
+                                  "@variables('VendorId')",
+                                  ""
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        "runAfter": {
+                          "Vendor_payload": [
+                            "Succeeded"
+                          ]
+                        },
+                        "actions": {
+                          "Update_vendor": {
+                            "type": "Http",
+                            "inputs": {
+                              "method": "PATCH",
+                              "uri": "@{parameters('D365BaseUrl')}/data/VendorsV2(dataAreaId='@{encodeUriComponent(items('For_each_legal_entity')?['legalEntity'])}',VendorAccountNumber='@{encodeUriComponent(replace(variables('VendorId'), '''', ''''''))}')?cross-company=true",
+                              "headers": {
+                                "Content-Type": "application/json",
+                                "OData-Version": "4.0"
+                              },
+                              "body": "@outputs('Vendor_payload')",
+                              "authentication": {
+                                "type": "ManagedServiceIdentity",
+                                "audience": "@parameters('D365BaseUrl')"
+                              }
+                            },
+                            "runAfter": {},
+                            "runtimeConfiguration": {
+                              "secureData": {
+                                "properties": [
+                                  "inputs"
+                                ]
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "actions": {
+                            "Create_vendor": {
+                              "type": "Http",
+                              "description": "VendorAccountNumber comes from the D365 number sequence of the legal entity.",
+                              "inputs": {
+                                "method": "POST",
+                                "uri": "@{parameters('D365BaseUrl')}/data/VendorsV2",
+                                "headers": {
+                                  "Content-Type": "application/json",
+                                  "OData-Version": "4.0",
+                                  "Prefer": "return=representation"
+                                },
+                                "body": "@setProperty(setProperty(outputs('Vendor_payload'), 'dataAreaId', items('For_each_legal_entity')?['legalEntity']), 'VendorPartyType', outputs('Event')?['data']?['partyType'])",
+                                "authentication": {
+                                  "type": "ManagedServiceIdentity",
+                                  "audience": "@parameters('D365BaseUrl')"
+                                }
+                              },
+                              "runAfter": {},
+                              "runtimeConfiguration": {
+                                "secureData": {
+                                  "properties": [
+                                    "inputs"
+                                  ]
+                                }
+                              }
+                            },
+                            "Set_created_VendorId": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "VendorId",
+                                "value": "@{body('Create_vendor')?['VendorAccountNumber']}"
+                              },
+                              "runAfter": {
+                                "Create_vendor": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Save_reverse_xref": {
+                              "type": "Http",
+                              "description": "Reverse lookup row (D365 vendor -> Ivalua supplier) for the vendor change monitor.",
+                              "inputs": {
+                                "method": "PUT",
+                                "uri": "@{parameters('XrefTableEndpoint')}/@{parameters('XrefTable')}(PartitionKey='@{encodeUriComponent(concat('ERP|D365FO|', items('For_each_legal_entity')?['legalEntity']))}',RowKey='@{encodeUriComponent(replace(variables('VendorId'), '''', ''''''))}')",
+                                "headers": {
+                                  "Accept": "application/json;odata=nometadata",
+                                  "Content-Type": "application/json",
+                                  "x-ms-version": "2020-12-06"
+                                },
+                                "body": {
+                                  "SupplierId": "@{outputs('Event')?['data']?['supplierId']}",
+                                  "LegalEntity": "@{items('For_each_legal_entity')?['legalEntity']}"
+                                },
+                                "authentication": {
+                                  "type": "ManagedServiceIdentity",
+                                  "audience": "https://storage.azure.com/"
+                                }
+                              },
+                              "runAfter": {
+                                "Set_created_VendorId": [
+                                  "Succeeded"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "For_each_bank_account": {
+                        "type": "Foreach",
+                        "foreach": "@coalesce(outputs('Event')?['data']?['bankAccounts'], json('[]'))",
+                        "runtimeConfiguration": {
+                          "concurrency": {
+                            "repetitions": 1
+                          }
+                        },
+                        "runAfter": {
+                          "Vendor_exists": [
+                            "Succeeded"
+                          ]
+                        },
+                        "actions": {
+                          "Bank_payload": {
+                            "type": "Compose",
+                            "inputs": {
+                              "BankName": "@{coalesce(items('For_each_bank_account')?['bankName'], '')}",
+                              "IBAN": "@{coalesce(items('For_each_bank_account')?['iban'], '')}",
+                              "SWIFTCode": "@{coalesce(items('For_each_bank_account')?['swift'], '')}",
+                              "BankAccountNumber": "@{coalesce(items('For_each_bank_account')?['accountNumber'], '')}",
+                              "IsDefaultBankAccount": "@if(equals(items('For_each_bank_account')?['isPrimary'], true), 'Yes', 'No')"
+                            },
+                            "runAfter": {},
+                            "runtimeConfiguration": {
+                              "secureData": {
+                                "properties": [
+                                  "inputs",
+                                  "outputs"
+                                ]
+                              }
+                            }
+                          },
+                          "Get_bank_account": {
+                            "type": "Http",
+                            "inputs": {
+                              "method": "GET",
+                              "uri": "@{parameters('D365BaseUrl')}/data/VendorBankAccounts?cross-company=true&$select=VendorBankAccountId&$filter=@{encodeUriComponent(concat('dataAreaId eq ''', items('For_each_legal_entity')?['legalEntity'], ''' and VendorAccountNumber eq ''', replace(variables('VendorId'), '''', ''''''), ''' and VendorBankAccountId eq ''', replace(items('For_each_bank_account')?['bankAccountId'], '''', ''''''), ''''))}",
+                              "headers": {
+                                "Accept": "application/json",
+                                "OData-Version": "4.0"
+                              },
+                              "authentication": {
+                                "type": "ManagedServiceIdentity",
+                                "audience": "@parameters('D365BaseUrl')"
+                              }
+                            },
+                            "runAfter": {
+                              "Bank_payload": [
+                                "Succeeded"
+                              ]
+                            }
+                          },
+                          "Bank_account_exists": {
+                            "type": "If",
+                            "description": "D365 vendor bank account change approval (four-eyes in the ERP) stays active if configured.",
+                            "expression": {
+                              "and": [
+                                {
+                                  "greater": [
+                                    "@length(body('Get_bank_account')?['value'])",
+                                    0
+                                  ]
+                                }
+                              ]
+                            },
+                            "runAfter": {
+                              "Get_bank_account": [
+                                "Succeeded"
+                              ]
+                            },
+                            "actions": {
+                              "Update_bank_account": {
+                                "type": "Http",
+                                "inputs": {
+                                  "method": "PATCH",
+                                  "uri": "@{parameters('D365BaseUrl')}/data/VendorBankAccounts(dataAreaId='@{encodeUriComponent(items('For_each_legal_entity')?['legalEntity'])}',VendorAccountNumber='@{encodeUriComponent(replace(variables('VendorId'), '''', ''''''))}',VendorBankAccountId='@{encodeUriComponent(replace(items('For_each_bank_account')?['bankAccountId'], '''', ''''''))}')?cross-company=true",
+                                  "headers": {
+                                    "Content-Type": "application/json",
+                                    "OData-Version": "4.0"
+                                  },
+                                  "body": "@outputs('Bank_payload')",
+                                  "authentication": {
+                                    "type": "ManagedServiceIdentity",
+                                    "audience": "@parameters('D365BaseUrl')"
+                                  }
+                                },
+                                "runAfter": {},
+                                "runtimeConfiguration": {
+                                  "secureData": {
+                                    "properties": [
+                                      "inputs"
+                                    ]
+                                  }
+                                }
+                              }
+                            },
+                            "else": {
+                              "actions": {
+                                "Create_bank_account": {
+                                  "type": "Http",
+                                  "inputs": {
+                                    "method": "POST",
+                                    "uri": "@{parameters('D365BaseUrl')}/data/VendorBankAccounts",
+                                    "headers": {
+                                      "Content-Type": "application/json",
+                                      "OData-Version": "4.0"
+                                    },
+                                    "body": "@setProperty(setProperty(setProperty(outputs('Bank_payload'), 'dataAreaId', items('For_each_legal_entity')?['legalEntity']), 'VendorAccountNumber', variables('VendorId')), 'VendorBankAccountId', items('For_each_bank_account')?['bankAccountId'])",
+                                    "authentication": {
+                                      "type": "ManagedServiceIdentity",
+                                      "audience": "@parameters('D365BaseUrl')"
+                                    }
+                                  },
+                                  "runAfter": {},
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs"
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "Save_xref": {
+                        "type": "Http",
+                        "description": "Insert-or-replace: records the applied version so replays are no-ops.",
+                        "inputs": {
+                          "method": "PUT",
+                          "uri": "@{parameters('XrefTableEndpoint')}/@{parameters('XrefTable')}(PartitionKey='@{encodeUriComponent(replace(outputs('Event')?['data']?['supplierId'], '''', ''''''))}',RowKey='@{encodeUriComponent(concat('D365FO|', items('For_each_legal_entity')?['legalEntity']))}')",
+                          "headers": {
+                            "Accept": "application/json;odata=nometadata",
+                            "Content-Type": "application/json",
+                            "x-ms-version": "2020-12-06"
+                          },
+                          "body": {
+                            "ErpVendorId": "@{variables('VendorId')}",
+                            "LegalEntity": "@{items('For_each_legal_entity')?['legalEntity']}",
+                            "LastVersion": "@int(outputs('Event')?['data']?['version'])",
+                            "LastEventId": "@{outputs('Event')?['id']}",
+                            "LastWriteUtc": "@{utcNow()}",
+                            "LastWriteUtc@odata.type": "Edm.DateTime"
+                          },
+                          "authentication": {
+                            "type": "ManagedServiceIdentity",
+                            "audience": "https://storage.azure.com/"
+                          }
+                        },
+                        "runAfter": {
+                          "For_each_bank_account": [
+                            "Succeeded"
+                          ]
+                        }
+                      },
+                      "Status_posted": {
+                        "type": "Compose",
+                        "inputs": {
+                          "specversion": "1.0",
+                          "id": "@{concat('D365FO-', items('For_each_legal_entity')?['legalEntity'], '-', outputs('Event')?['id'])}",
+                          "type": "com.supplier.erpstatus.v1",
+                          "source": "/dynamics/d365fo",
+                          "subject": "@{outputs('Event')?['data']?['supplierId']}",
+                          "time": "@{utcNow()}",
+                          "datacontenttype": "application/json",
+                          "data": {
+                            "supplierId": "@{outputs('Event')?['data']?['supplierId']}",
+                            "version": "@int(outputs('Event')?['data']?['version'])",
+                            "correlationId": "@{outputs('Event')?['id']}",
+                            "system": "D365FO",
+                            "scope": "@{items('For_each_legal_entity')?['legalEntity']}",
+                            "status": "Posted",
+                            "erpVendorId": "@{variables('VendorId')}",
+                            "messages": []
+                          }
+                        },
+                        "runAfter": {
+                          "Save_xref": [
+                            "Succeeded"
+                          ]
+                        }
+                      },
+                      "Publish_posted": {
+                        "type": "ServiceProvider",
+                        "inputs": {
+                          "parameters": {
+                            "entityName": "@parameters('StatusTopic')",
+                            "message": {
+                              "contentData": "@{string(outputs('Status_posted'))}",
+                              "contentType": "application/json",
+                              "messageId": "@{outputs('Status_posted')?['id']}",
+                              "userProperties": {
+                                "eventType": "SupplierErpStatus"
+                              }
+                            }
+                          },
+                          "serviceProviderConfiguration": {
+                            "connectionName": "serviceBus",
+                            "operationId": "sendMessage",
+                            "serviceProviderId": "/serviceProviders/serviceBus"
+                          }
+                        },
+                        "runAfter": {
+                          "Status_posted": [
+                            "Succeeded"
+                          ]
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
+                    }
+                  }
+                }
+              },
+              "Failed_actions": {
+                "type": "Query",
+                "inputs": {
+                  "from": "@result('Process_legal_entity')",
+                  "where": "@equals(item()?['status'], 'Failed')"
+                },
+                "runAfter": {
+                  "Process_legal_entity": [
+                    "Failed",
+                    "TimedOut"
+                  ]
+                }
+              },
+              "Record_failed_target": {
+                "type": "AppendToArrayVariable",
+                "inputs": {
+                  "name": "FailedTargets",
+                  "value": {
+                    "legalEntity": "@{items('For_each_legal_entity')?['legalEntity']}",
+                    "vendorId": "@{variables('VendorId')}",
+                    "error": "@{coalesce(first(body('Failed_actions'))?['error']?['message'], 'Processing failed')} (run @{workflow()?['run']?['name']})"
+                  }
+                },
+                "runAfter": {
+                  "Failed_actions": [
+                    "Succeeded"
+                  ]
+                }
+              }
+            }
+          },
+          "Any_failure": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "greater": [
+                    "@length(variables('FailedTargets'))",
+                    0
+                  ]
+                }
+              ]
+            },
+            "runAfter": {
+              "For_each_legal_entity": [
+                "Succeeded",
+                "Failed"
+              ]
+            },
+            "actions": {
+              "Is_last_attempt": {
+                "type": "If",
+                "description": "Earlier attempts are abandoned so Service Bus redelivers; already-applied legal entities are skipped on retry.",
+                "expression": {
+                  "and": [
+                    {
+                      "greaterOrEquals": [
+                        "@int(coalesce(triggerBody()?['deliveryCount'], '1'))",
+                        "@int(parameters('MaxDeliveryCount'))"
+                      ]
+                    }
+                  ]
+                },
+                "runAfter": {},
+                "actions": {
+                  "For_each_failed_target": {
+                    "type": "Foreach",
+                    "foreach": "@variables('FailedTargets')",
+                    "runAfter": {},
+                    "actions": {
+                      "Status_failed": {
+                        "type": "Compose",
+                        "inputs": {
+                          "specversion": "1.0",
+                          "id": "@{concat('D365FO-', items('For_each_failed_target')?['legalEntity'], '-', outputs('Event')?['id'], '-failed')}",
+                          "type": "com.supplier.erpstatus.v1",
+                          "source": "/dynamics/d365fo",
+                          "subject": "@{outputs('Event')?['data']?['supplierId']}",
+                          "time": "@{utcNow()}",
+                          "datacontenttype": "application/json",
+                          "data": {
+                            "supplierId": "@{outputs('Event')?['data']?['supplierId']}",
+                            "version": "@int(outputs('Event')?['data']?['version'])",
+                            "correlationId": "@{outputs('Event')?['id']}",
+                            "system": "D365FO",
+                            "scope": "@{items('For_each_failed_target')?['legalEntity']}",
+                            "status": "Failed",
+                            "erpVendorId": "@if(empty(items('For_each_failed_target')?['vendorId']), null, items('For_each_failed_target')?['vendorId'])",
+                            "messages": [
+                              {
+                                "severity": "Error",
+                                "code": "D365-UPSERT",
+                                "text": "@{items('For_each_failed_target')?['error']}"
+                              }
+                            ]
+                          }
+                        },
+                        "runAfter": {}
+                      },
+                      "Publish_failed": {
+                        "type": "ServiceProvider",
+                        "inputs": {
+                          "parameters": {
+                            "entityName": "@parameters('StatusTopic')",
+                            "message": {
+                              "contentData": "@{string(outputs('Status_failed'))}",
+                              "contentType": "application/json",
+                              "messageId": "@{outputs('Status_failed')?['id']}",
+                              "userProperties": {
+                                "eventType": "SupplierErpStatus"
+                              }
+                            }
+                          },
+                          "serviceProviderConfiguration": {
+                            "connectionName": "serviceBus",
+                            "operationId": "sendMessage",
+                            "serviceProviderId": "/serviceProviders/serviceBus"
+                          }
+                        },
+                        "runAfter": {
+                          "Status_failed": [
+                            "Succeeded"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "Dead_letter": {
+                    "type": "ServiceProvider",
+                    "inputs": {
+                      "parameters": {
+                        "topicName": "@parameters('SupplierChangedTopic')",
+                        "subscriptionName": "@parameters('D365Subscription')",
+                        "lockToken": "@triggerBody()?['lockToken']",
+                        "deadLetterReason": "D365UpsertFailed",
+                        "deadLetterErrorDescription": "@{take(string(variables('FailedTargets')), 4000)}"
+                      },
+                      "serviceProviderConfiguration": {
+                        "connectionName": "serviceBus",
+                        "operationId": "deadLetterTopicMessageV2",
+                        "serviceProviderId": "/serviceProviders/serviceBus"
+                      }
+                    },
+                    "runAfter": {
+                      "For_each_failed_target": [
+                        "Succeeded",
+                        "Failed"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {
+                    "Abandon_for_retry": {
+                      "type": "ServiceProvider",
+                      "inputs": {
+                        "parameters": {
+                          "topicName": "@parameters('SupplierChangedTopic')",
+                          "subscriptionName": "@parameters('D365Subscription')",
+                          "lockToken": "@triggerBody()?['lockToken']"
+                        },
+                        "serviceProviderConfiguration": {
+                          "connectionName": "serviceBus",
+                          "operationId": "abandonTopicMessageV2",
+                          "serviceProviderId": "/serviceProviders/serviceBus"
+                        }
+                      },
+                      "runAfter": {}
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "actions": {
+                "Complete": {
+                  "type": "ServiceProvider",
+                  "inputs": {
+                    "parameters": {
+                      "topicName": "@parameters('SupplierChangedTopic')",
+                      "subscriptionName": "@parameters('D365Subscription')",
+                      "lockToken": "@triggerBody()?['lockToken']"
+                    },
+                    "serviceProviderConfiguration": {
+                      "connectionName": "serviceBus",
+                      "operationId": "completeTopicMessageV2",
+                      "serviceProviderId": "/serviceProviders/serviceBus"
+                    }
+                  },
+                  "runAfter": {}
+                }
+              }
+            }
+          }
+        },
+        "else": {
+          "actions": {
+            "Dead_letter_unsupported": {
+              "type": "ServiceProvider",
+              "inputs": {
+                "parameters": {
+                  "topicName": "@parameters('SupplierChangedTopic')",
+                  "subscriptionName": "@parameters('D365Subscription')",
+                  "lockToken": "@triggerBody()?['lockToken']",
+                  "deadLetterReason": "UnsupportedEvent",
+                  "deadLetterErrorDescription": "Message is not a valid com.supplier.changed.v1 event"
+                },
+                "serviceProviderConfiguration": {
+                  "connectionName": "serviceBus",
+                  "operationId": "deadLetterTopicMessageV2",
+                  "serviceProviderId": "/serviceProviders/serviceBus"
+                }
+              },
+              "runAfter": {}
+            }
+          }
+        }
+      }
+    },
+    "outputs": {}
+  },
+  "kind": "Stateful"
+}

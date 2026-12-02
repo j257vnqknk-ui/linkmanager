@@ -1,0 +1,25 @@
+{
+  "specversion": "1.0",
+  "id": "ECC-0000000004711-53",
+  "type": "com.supplier.erpstatus.v1",
+  "source": "/sap/ecc",
+  "subject": "SUP0001234",
+  "time": "2026-12-02T09:20:00Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "supplierId": "SUP0001234",
+    "version": 7,
+    "correlationId": "SUP0001234-v7",
+    "system": "ECC",
+    "scope": "1000,2000",
+    "status": "Posted",
+    "erpVendorId": "SUP0001234",
+    "messages": [
+      {
+        "severity": "Info",
+        "code": "IDOC-53",
+        "text": "IDoc 0000000004711: Vendor SUP0001234 changed"
+      }
+    ]
+  }
+}

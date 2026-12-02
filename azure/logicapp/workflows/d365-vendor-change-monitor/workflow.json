@@ -1,0 +1,320 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "triggers": {
+      "When_D365_vendor_event_received": {
+        "type": "ServiceProvider",
+        "description": "D365 F&O business/data events for vendors (VendVendorV2Entity created/updated), delivered by the D365 Service Bus endpoint.",
+        "inputs": {
+          "parameters": {
+            "queueName": "@parameters('VendorEventsQueue')"
+          },
+          "serviceProviderConfiguration": {
+            "connectionName": "serviceBus",
+            "operationId": "peekLockQueueMessagesV2",
+            "serviceProviderId": "/serviceProviders/serviceBus"
+          }
+        },
+        "splitOn": "@triggerOutputs()?['body']"
+      }
+    },
+    "actions": {
+      "BusinessEvent": {
+        "type": "Compose",
+        "inputs": "@json(string(triggerBody()?['contentData']))",
+        "runAfter": {}
+      },
+      "VendorAccount": {
+        "type": "Compose",
+        "description": "Field names differ between custom business events and data events; adjust to your D365 event contract.",
+        "inputs": "@{coalesce(outputs('BusinessEvent')?['VendorAccountNumber'], outputs('BusinessEvent')?['data']?['VendorAccountNumber'], outputs('BusinessEvent')?['AccountNum'], '')}",
+        "runAfter": {
+          "BusinessEvent": [
+            "Succeeded"
+          ]
+        }
+      },
+      "LegalEntity": {
+        "type": "Compose",
+        "inputs": "@{toUpper(coalesce(outputs('BusinessEvent')?['dataAreaId'], outputs('BusinessEvent')?['DataAreaId'], outputs('BusinessEvent')?['LegalEntity'], outputs('BusinessEvent')?['data']?['dataAreaId'], ''))}",
+        "runAfter": {
+          "VendorAccount": [
+            "Succeeded"
+          ]
+        }
+      },
+      "Is_recognized": {
+        "type": "If",
+        "expression": {
+          "and": [
+            {
+              "not": {
+                "equals": [
+                  "@outputs('VendorAccount')",
+                  ""
+                ]
+              }
+            },
+            {
+              "not": {
+                "equals": [
+                  "@outputs('LegalEntity')",
+                  ""
+                ]
+              }
+            }
+          ]
+        },
+        "runAfter": {
+          "LegalEntity": [
+            "Succeeded"
+          ]
+        },
+        "actions": {
+          "Get_reverse_xref": {
+            "type": "Http",
+            "inputs": {
+              "method": "GET",
+              "uri": "@{parameters('XrefTableEndpoint')}/@{parameters('XrefTable')}()?$filter=@{encodeUriComponent(concat('PartitionKey eq ''ERP|D365FO|', outputs('LegalEntity'), ''' and RowKey eq ''', replace(outputs('VendorAccount'), '''', ''''''), ''''))}",
+              "headers": {
+                "Accept": "application/json;odata=nometadata",
+                "x-ms-version": "2020-12-06"
+              },
+              "authentication": {
+                "type": "ManagedServiceIdentity",
+                "audience": "https://storage.azure.com/"
+              }
+            },
+            "runAfter": {}
+          },
+          "Is_managed_vendor": {
+            "type": "If",
+            "expression": {
+              "and": [
+                {
+                  "greater": [
+                    "@length(body('Get_reverse_xref')?['value'])",
+                    0
+                  ]
+                }
+              ]
+            },
+            "runAfter": {
+              "Get_reverse_xref": [
+                "Succeeded"
+              ]
+            },
+            "actions": {
+              "SupplierId": {
+                "type": "Compose",
+                "inputs": "@{first(body('Get_reverse_xref')?['value'])?['SupplierId']}",
+                "runAfter": {}
+              },
+              "Get_xref": {
+                "type": "Http",
+                "inputs": {
+                  "method": "GET",
+                  "uri": "@{parameters('XrefTableEndpoint')}/@{parameters('XrefTable')}()?$filter=@{encodeUriComponent(concat('PartitionKey eq ''', replace(outputs('SupplierId'), '''', ''''''), ''' and RowKey eq ''D365FO|', outputs('LegalEntity'), ''''))}",
+                  "headers": {
+                    "Accept": "application/json;odata=nometadata",
+                    "x-ms-version": "2020-12-06"
+                  },
+                  "authentication": {
+                    "type": "ManagedServiceIdentity",
+                    "audience": "https://storage.azure.com/"
+                  }
+                },
+                "runAfter": {
+                  "SupplierId": [
+                    "Succeeded"
+                  ]
+                }
+              },
+              "Is_echo_of_integration_write": {
+                "type": "If",
+                "description": "Events raised by our own upsert arrive shortly after LastWriteUtc and are ignored.",
+                "expression": {
+                  "and": [
+                    {
+                      "greater": [
+                        "@ticks(coalesce(first(body('Get_xref')?['value'])?['LastWriteUtc'], '1900-01-01T00:00:00Z'))",
+                        "@ticks(addMinutes(utcNow(), mul(-1, int(parameters('EchoSuppressionMinutes')))))"
+                      ]
+                    }
+                  ]
+                },
+                "runAfter": {
+                  "Get_xref": [
+                    "Succeeded"
+                  ]
+                },
+                "actions": {},
+                "else": {
+                  "actions": {
+                    "Status_changed_in_erp": {
+                      "type": "Compose",
+                      "runAfter": {},
+                      "inputs": {
+                        "specversion": "1.0",
+                        "id": "@{concat('D365FO-', outputs('LegalEntity'), '-', outputs('VendorAccount'), '-', 'ChangedInErp', '-', ticks(utcNow()))}",
+                        "type": "com.supplier.erpstatus.v1",
+                        "source": "/dynamics/d365fo",
+                        "subject": "@{coalesce(outputs('SupplierId'), outputs('VendorAccount'))}",
+                        "time": "@{utcNow()}",
+                        "datacontenttype": "application/json",
+                        "data": {
+                          "supplierId": "@outputs('SupplierId')",
+                          "version": null,
+                          "correlationId": "@{coalesce(outputs('BusinessEvent')?['BusinessEventId'], outputs('BusinessEvent')?['EventId'], '')}",
+                          "system": "D365FO",
+                          "scope": "@{outputs('LegalEntity')}",
+                          "status": "ChangedInErp",
+                          "erpVendorId": "@{outputs('VendorAccount')}",
+                          "messages": [
+                            {
+                              "severity": "Warning",
+                              "code": "ChangedInErp",
+                              "text": "Vendor @{outputs('VendorAccount')} was changed directly in D365 legal entity @{outputs('LegalEntity')}. Ivalua is the golden source: redo the change in Ivalua or revert it in D365."
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "Publish_changed_in_erp": {
+                      "type": "ServiceProvider",
+                      "inputs": {
+                        "parameters": {
+                          "entityName": "@parameters('StatusTopic')",
+                          "message": {
+                            "contentData": "@{string(outputs('Status_changed_in_erp'))}",
+                            "contentType": "application/json",
+                            "messageId": "@{outputs('Status_changed_in_erp')?['id']}",
+                            "userProperties": {
+                              "eventType": "SupplierErpStatus"
+                            }
+                          }
+                        },
+                        "serviceProviderConfiguration": {
+                          "connectionName": "serviceBus",
+                          "operationId": "sendMessage",
+                          "serviceProviderId": "/serviceProviders/serviceBus"
+                        }
+                      },
+                      "runAfter": {
+                        "Status_changed_in_erp": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "actions": {
+                "Status_unmanaged": {
+                  "type": "Compose",
+                  "runAfter": {},
+                  "inputs": {
+                    "specversion": "1.0",
+                    "id": "@{concat('D365FO-', outputs('LegalEntity'), '-', outputs('VendorAccount'), '-', 'UnmanagedVendor', '-', ticks(utcNow()))}",
+                    "type": "com.supplier.erpstatus.v1",
+                    "source": "/dynamics/d365fo",
+                    "subject": "@{outputs('VendorAccount')}",
+                    "time": "@{utcNow()}",
+                    "datacontenttype": "application/json",
+                    "data": {
+                      "supplierId": "@null",
+                      "version": null,
+                      "correlationId": "@{coalesce(outputs('BusinessEvent')?['BusinessEventId'], outputs('BusinessEvent')?['EventId'], '')}",
+                      "system": "D365FO",
+                      "scope": "@{outputs('LegalEntity')}",
+                      "status": "UnmanagedVendor",
+                      "erpVendorId": "@{outputs('VendorAccount')}",
+                      "messages": [
+                        {
+                          "severity": "Warning",
+                          "code": "UnmanagedVendor",
+                          "text": "Vendor @{outputs('VendorAccount')} in D365 legal entity @{outputs('LegalEntity')} has no Ivalua supplier. Vendors must be created in Ivalua only."
+                        }
+                      ]
+                    }
+                  }
+                },
+                "Publish_unmanaged": {
+                  "type": "ServiceProvider",
+                  "inputs": {
+                    "parameters": {
+                      "entityName": "@parameters('StatusTopic')",
+                      "message": {
+                        "contentData": "@{string(outputs('Status_unmanaged'))}",
+                        "contentType": "application/json",
+                        "messageId": "@{outputs('Status_unmanaged')?['id']}",
+                        "userProperties": {
+                          "eventType": "SupplierErpStatus"
+                        }
+                      }
+                    },
+                    "serviceProviderConfiguration": {
+                      "connectionName": "serviceBus",
+                      "operationId": "sendMessage",
+                      "serviceProviderId": "/serviceProviders/serviceBus"
+                    }
+                  },
+                  "runAfter": {
+                    "Status_unmanaged": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "Complete": {
+            "type": "ServiceProvider",
+            "inputs": {
+              "parameters": {
+                "queueName": "@parameters('VendorEventsQueue')",
+                "lockToken": "@triggerBody()?['lockToken']"
+              },
+              "serviceProviderConfiguration": {
+                "connectionName": "serviceBus",
+                "operationId": "completeQueueMessageV2",
+                "serviceProviderId": "/serviceProviders/serviceBus"
+              }
+            },
+            "runAfter": {
+              "Is_managed_vendor": [
+                "Succeeded"
+              ]
+            }
+          }
+        },
+        "else": {
+          "actions": {
+            "Dead_letter_unrecognized": {
+              "type": "ServiceProvider",
+              "inputs": {
+                "parameters": {
+                  "queueName": "@parameters('VendorEventsQueue')",
+                  "lockToken": "@triggerBody()?['lockToken']",
+                  "deadLetterReason": "UnrecognizedPayload",
+                  "deadLetterErrorDescription": "Vendor account number or legal entity not found in the D365 event payload"
+                },
+                "serviceProviderConfiguration": {
+                  "connectionName": "serviceBus",
+                  "operationId": "deadLetterQueueMessageV2",
+                  "serviceProviderId": "/serviceProviders/serviceBus"
+                }
+              },
+              "runAfter": {}
+            }
+          }
+        }
+      }
+    },
+    "outputs": {}
+  },
+  "kind": "Stateful"
+}

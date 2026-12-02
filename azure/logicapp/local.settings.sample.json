@@ -1,0 +1,18 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "APP_KIND": "workflowApp",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet",
+    "serviceBus_fullyQualifiedNamespace": "<namespace>.servicebus.windows.net",
+    "D365_BASE_URL": "https://<env>.operations.dynamics.com",
+    "XREF_TABLE_ENDPOINT": "https://<account>.table.core.windows.net",
+    "XREF_TABLE_NAME": "SupplierXref",
+    "SB_SUPPLIER_CHANGED_TOPIC": "supplier-changed",
+    "SB_D365_SUBSCRIPTION": "d365fo",
+    "SB_STATUS_TOPIC": "supplier-erp-status",
+    "SB_VENDOR_EVENTS_QUEUE": "d365-vendor-events",
+    "SB_MAX_DELIVERY_COUNT": "5",
+    "ECHO_SUPPRESSION_MINUTES": "10"
+  }
+}
