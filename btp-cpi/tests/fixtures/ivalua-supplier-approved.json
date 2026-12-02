@@ -1,0 +1,30 @@
+{
+  "sup_code": "SUP0001234",
+  "sup_name": "Acme Precision Components International B.V.",
+  "sup_status": "APPROVED",
+  "previous_status": "APPROVED",
+  "version": 7,
+  "modified_at": "2026-12-02T09:15:00Z",
+  "legal_type": "COMPANY",
+  "vat_number": "NL123456789B01",
+  "vat_country": "NL",
+  "address": { "street": "Keizersgracht 100", "city": "Amsterdam", "zip": "1015 AA", "region": "NH", "country": "nl" },
+  "email": "ap@acme.example",
+  "phone": "+31 20 123 4567",
+  "banks": [
+    { "bank_id": "MAIN", "iban": "NL91 ABNA 0417 1643 00", "bic": "abnanl2a", "account_number": "0417164300", "bank_key": "ABNA",
+      "bank_name": "ABN AMRO", "holder": "Acme Precision Components B.V.", "country": "NL", "currency": "EUR",
+      "validation_status": "VALIDATED", "approvers": ["j.doe", "a.smith"], "is_primary": true },
+    { "bank_id": "NEW1", "iban": "DE89370400440532013000", "bic": "COBADEFFXXX", "country": "DE", "currency": "EUR",
+      "validation_status": "VALIDATED", "approvers": ["j.doe", "j.doe"] }
+  ],
+  "organizations": [
+    { "erp": "ECC", "entity": "1000", "purch_org": "1000", "payment_terms": "NET30", "payment_method": "BANK_TRANSFER", "currency": "EUR", "vendor_category": "TRADE" },
+    { "erp": "ECC", "entity": "2000", "purch_org": "1000", "payment_terms": "NET60", "payment_method": "BANK_TRANSFER", "currency": "EUR", "vendor_category": "TRADE" },
+    { "erp": "D365FO", "entity": "NL01", "payment_terms": "NET30", "currency": "EUR", "vendor_category": "TRADE" }
+  ],
+  "erp_references": [
+    { "erp": "ECC", "entity": "1000", "vendor_id": "SUP0001234" },
+    { "erp": "D365FO", "entity": "NL01", "vendor_id": "V-000871" }
+  ]
+}

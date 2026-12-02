@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ALEAUD01>
+  <IDOC BEGIN="1">
+    <E1ADHDR SEGMENT="1">
+      <MESTYP>CREMAS</MESTYP>
+      <E1STATE SEGMENT="1">
+        <DOCNUM>0000000004712</DOCNUM><STATUS>51</STATUS>
+        <STATXT>Reconciliation account &amp;1 does not exist in company code &amp;2</STATXT><STAPA1>160000</STAPA1><STAPA2>2000</STAPA2>
+      </E1STATE>
+    </E1ADHDR>
+  </IDOC>
+</ALEAUD01>

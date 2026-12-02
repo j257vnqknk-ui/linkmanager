@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:supplier-integration:supplier-erp-status:v1",
+  "title": "SupplierErpStatus v1",
+  "description": "Return-path event. Each ERP subscriber publishes one per target scope (company code / legal entity). CPI consumes it and writes the ERP vendor id + sync status back to Ivalua.",
+  "type": "object",
+  "required": ["specversion", "id", "type", "source", "subject", "time", "datacontenttype", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "specversion": { "const": "1.0" },
+    "id": { "type": "string", "minLength": 1 },
+    "type": { "const": "com.supplier.erpstatus.v1" },
+    "source": { "enum": ["/sap/ecc", "/dynamics/d365fo"] },
+    "subject": { "type": "string", "description": "Ivalua supplier id, or the ERP vendor id when the supplier is unknown (status UnmanagedVendor)." },
+    "time": { "type": "string", "format": "date-time" },
+    "datacontenttype": { "const": "application/json" },
+    "data": {
+      "type": "object",
+      "required": ["system", "scope", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "supplierId": { "type": ["string", "null"] },
+        "version": { "type": ["integer", "null"], "minimum": 1 },
+        "correlationId": { "type": ["string", "null"], "description": "id of the SupplierChanged event that caused this status." },
+        "system": { "enum": ["ECC", "D365FO"] },
+        "scope": { "type": "string", "description": "Company code (ECC) or legal entity / dataAreaId (D365FO)." },
+        "status": {
+          "enum": ["Posted", "Failed", "Skipped", "ChangedInErp", "UnmanagedVendor"],
+          "description": "Posted/Failed/Skipped: result of applying a SupplierChanged event. ChangedInErp/UnmanagedVendor: governance alerts (single-point-of-creation violated)."
+        },
+        "erpVendorId": { "type": ["string", "null"] },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["severity", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "severity": { "enum": ["Info", "Warning", "Error"] },
+              "code": { "type": "string" },
+              "text": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "D365BaseUrl": {
+    "type": "String",
+    "value": "@appsetting('D365_BASE_URL')"
+  },
+  "XrefTableEndpoint": {
+    "type": "String",
+    "value": "@appsetting('XREF_TABLE_ENDPOINT')"
+  },
+  "XrefTable": {
+    "type": "String",
+    "value": "@appsetting('XREF_TABLE_NAME')"
+  },
+  "SupplierChangedTopic": {
+    "type": "String",
+    "value": "@appsetting('SB_SUPPLIER_CHANGED_TOPIC')"
+  },
+  "D365Subscription": {
+    "type": "String",
+    "value": "@appsetting('SB_D365_SUBSCRIPTION')"
+  },
+  "StatusTopic": {
+    "type": "String",
+    "value": "@appsetting('SB_STATUS_TOPIC')"
+  },
+  "VendorEventsQueue": {
+    "type": "String",
+    "value": "@appsetting('SB_VENDOR_EVENTS_QUEUE')"
+  },
+  "MaxDeliveryCount": {
+    "type": "String",
+    "value": "@appsetting('SB_MAX_DELIVERY_COUNT')"
+  },
+  "EchoSuppressionMinutes": {
+    "type": "String",
+    "value": "@appsetting('ECHO_SUPPRESSION_MINUTES')"
+  }
+}
